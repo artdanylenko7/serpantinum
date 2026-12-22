@@ -10,9 +10,19 @@ Item {
     property var ctx: null
 
     readonly property bool plain: el.variant === "plain"
-    readonly property bool failed: !!(el.ctx && el.ctx.lockUI.failed)
+    readonly property string faceState: el.ctx ? el.ctx.lockUI.faceState : "idle"
+    readonly property bool faceShown: {
+        if (!el.ctx || el.faceState === "idle") return false;
+        if (el.faceState === "success") return true;
+        let ui = el.ctx.lockUI;
+        return !ui.failed && !ui.authenticating && !ui.lockedOut && ui.passwordText === "";
+    }
+    readonly property bool failed: !!(el.ctx && el.ctx.lockUI.failed) || (el.faceShown && (el.faceState === "failed" || el.faceState === "blocked"))
     readonly property bool christmasRunning: Festive.decorations && el.visible
-    readonly property string statusText: el.ctx ? el.ctx.lockUI.statusText : I18n.t("lock.status.locked")
+    readonly property string statusText: {
+        if (el.faceShown) return el.ctx.lockUI.faceLabel;
+        return el.ctx ? el.ctx.lockUI.statusText : I18n.t("lock.status.locked");
+    }
 
     Loader {
         active: Festive.decorations && !el.plain
@@ -32,7 +42,7 @@ Item {
         anchors.fill: parent
         cornerRadius: ThemeBackend.borderRadius
         horizontalPadding: Scaler.s(16)
-        buttonIcon: "󰌾"
+        buttonIcon: el.faceShown ? "󰱻" : "󰌾"
         iconFontSize: Scaler.s(15)
         buttonText: el.statusText
         textFontSize: Scaler.s(13)

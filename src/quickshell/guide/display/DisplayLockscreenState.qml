@@ -15,6 +15,7 @@ GuideTab {
         section: "lockscreen"
         defaults: ({
             "fingerprintEnabled": true,
+            "faceEnabled": false,
             "attemptLimitEnabled": false,
             "passwordMaxAttempts": 5,
             "fingerprintMaxAttempts": 5,
@@ -29,6 +30,7 @@ GuideTab {
 
     readonly property var lockscreenSettings: lockCfg.values
     property bool fingerprintSupported: DisplayCache.fingerprintState === 1
+    property bool faceSupported: DisplayCache.faceState === 1
     readonly property string currentBackgroundMode: lockscreenSettings.backgroundMode === "custom" ? "custom" : "follow"
     readonly property string currentCustomBackground: lockscreenSettings.customBackground ? String(lockscreenSettings.customBackground) : ""
     readonly property var intro: LockIntro.settings(lockscreenSettings)
@@ -52,6 +54,7 @@ GuideTab {
         return isNaN(v) ? 50 : Math.max(0, Math.min(100, Math.round(v)));
     }
     readonly property bool currentFingerprintEnabled: lockscreenSettings.fingerprintEnabled !== false
+    readonly property bool currentFaceEnabled: lockscreenSettings.faceEnabled === true
     readonly property bool currentAttemptLimitEnabled: lockscreenSettings.attemptLimitEnabled === true
     readonly property int currentPasswordMaxAttempts: lockscreenSettings.passwordMaxAttempts !== undefined ? Number(lockscreenSettings.passwordMaxAttempts) : 5
     readonly property int currentFingerprintMaxAttempts: lockscreenSettings.fingerprintMaxAttempts !== undefined ? Number(lockscreenSettings.fingerprintMaxAttempts) : 5
@@ -65,7 +68,17 @@ GuideTab {
         }
     }
 
+    Process {
+        id: faceProbe
+        command: ["bash", Caching.serpantinumDir + "/scripts/system/pam_face.sh", "--check"]
+        onExited: (exitCode) => {
+            DisplayCache.faceState = exitCode === 0 ? 1 : 0;
+            displayLockscreenRoot.faceSupported = exitCode === 0;
+        }
+    }
+
     Component.onCompleted: {
+        if (DisplayCache.faceState !== 1) faceProbe.running = true;
         if (DisplayCache.fingerprintState === -1) {
             fingerprintProbe.running = true;
         }

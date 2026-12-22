@@ -62,6 +62,29 @@ DisplayLockscreenState {
             }
 
             SettingsRow {
+                visible: displayLockscreenRoot.faceSupported
+                rootObj: displayLockscreenRoot.rootObj
+                settingId: "lockscreen_face"
+                icon: "󰱻"
+                title: I18n.t("guide.display.lockscreen.face.title", "Enable face unlock")
+                description: I18n.t("guide.display.lockscreen.face.desc", "Unlock the lock screen with the camera; needs a face enrolled in Howdy")
+                searchKeywords: "lockscreen lock screen face id howdy camera infrared biometric login"
+
+                Toggle {
+                    id: faceToggle
+                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    checked: displayLockscreenRoot.currentFaceEnabled
+                    accentColor: ThemeBackend.mauve
+                    baseColor: ThemeBackend.surface1
+                    handleColor: ThemeBackend.crust
+                    handleOffColor: ThemeBackend.text
+                    onToggled: function(c) {
+                        displayLockscreenRoot.updateLockscreenSetting("faceEnabled", c);
+                    }
+                }
+            }
+
+            SettingsRow {
                 rootObj: displayLockscreenRoot.rootObj
                 settingId: "lockscreen_prompt_backdrop"
                 icon: "󰍹"

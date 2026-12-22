@@ -36,7 +36,15 @@ Scope {
     property string defaultPamConfig: ""
     readonly property string noFpPamDir: Caching.getRunDir("lock") + "/pam"
     readonly property int passwordLockoutMs: 30000
-    readonly property var lockscreenSettings: Config.peekSetting("lockscreen", { "fingerprintEnabled": true, "attemptLimitEnabled": false, "passwordMaxAttempts": 5, "fingerprintMaxAttempts": 5 })
+    readonly property string facePamDir: Caching.getRunDir("lock") + "/pam-face"
+    readonly property bool faceEnabled: lockscreenSettings.faceEnabled === true
+    readonly property int faceMaxAttempts: 5
+    property bool facePamReady: false
+    property bool faceAborting: false
+    property bool faceScanOnAuth: false
+    property int faceCameraRetries: 0
+    property double faceStartedAt: 0
+    readonly property var lockscreenSettings: Config.peekSetting("lockscreen", { "fingerprintEnabled": true, "faceEnabled": false, "attemptLimitEnabled": false, "passwordMaxAttempts": 5, "fingerprintMaxAttempts": 5 })
     readonly property bool fingerprintEnabled: lockscreenSettings.fingerprintEnabled !== false
     readonly property bool attemptLimitEnabled: lockscreenSettings.attemptLimitEnabled === true
     readonly property int passwordMaxAttempts: Math.max(1, Math.round(Number(lockscreenSettings.passwordMaxAttempts) || 5))
@@ -72,6 +80,7 @@ Scope {
         root.defaultPamDir = pam.configDirectory;
         root.defaultPamConfig = pam.config;
         noFpPamBuilder.running = true;
+        facePamBuilder.running = true;
         pamServiceProbe.running = true;
     }
 
@@ -146,6 +155,28 @@ Scope {
         id: noFpPamBuilder
         command: ["bash", Caching.serpantinumDir + "/scripts/system/pam_without_fingerprint.sh", root.defaultPamDir, root.noFpPamDir, "serpantinum"]
         onExited: (exitCode) => root.noFpPamReady = exitCode === 0
+    }
+
+    Process {
+        id: facePamBuilder
+        command: ["bash", Caching.serpantinumDir + "/scripts/system/pam_face.sh", root.facePamDir]
+        onExited: (exitCode) => root.facePamReady = exitCode === 0
+    }
+
+    Timer {
+        id: faceRetryTimer
+        interval: 1000
+        repeat: false
+        onTriggered: root.startFace()
+    }
+
+    Timer {
+        id: faceSettleTimer
+        interval: 4000
+        repeat: false
+        onTriggered: {
+            if (lockUI.faceState === "failed") lockUI.faceState = "idle";
+        }
     }
 
     Timer {
@@ -251,14 +282,64 @@ Scope {
         pam.start();
     }
 
+    // Never called right after locking: the user is still in front of the camera
+    // and the screen would open again at once.
+    function startFace() {
+        if (!root.faceEnabled || !root.facePamReady || !rootLock.locked || root.unlockStarted) return;
+        if (facePam.active || lockUI.lockedOut) return;
+        if (lockUI.faceState === "blocked" || lockUI.faceState === "success") return;
+        faceRetryTimer.stop();
+        faceSettleTimer.stop();
+        root.faceAborting = false;
+        root.faceStartedAt = Date.now();
+        lockUI.faceState = "scanning";
+        if (!facePam.start()) lockUI.faceState = "idle";
+    }
+
+    function stopFace() {
+        faceRetryTimer.stop();
+        faceSettleTimer.stop();
+        root.faceAborting = true;
+        if (facePam.active) facePam.abort();
+        if (lockUI.faceState === "scanning" || lockUI.faceState === "failed") lockUI.faceState = "idle";
+    }
+
+    function handleFaceCompleted(result) {
+        if (root.faceAborting || !rootLock.locked || root.unlockStarted) return;
+        if (result === PamResult.Success) {
+            lockUI.faceState = "success";
+            fingerprintUnlockTimer.restart();
+            return;
+        }
+        // The camera needs a moment to come back after suspend; until then a scan fails at once.
+        if (root.faceCameraRetries > 0 && Date.now() - root.faceStartedAt < 1500) {
+            root.faceCameraRetries--;
+            faceRetryTimer.restart();
+            return;
+        }
+        root.faceCameraRetries = 0;
+        lockUI.faceFailures++;
+        if (lockUI.faceFailures >= root.faceMaxAttempts) {
+            lockUI.faceState = "blocked";
+            return;
+        }
+        lockUI.faceState = "failed";
+        faceSettleTimer.restart();
+    }
+
     function beginAuth() {
         if (!rootLock.locked || root.isUnlocking) return;
+        if (root.faceScanOnAuth) {
+            root.faceScanOnAuth = false;
+            root.startFace();
+        }
         root.startFingerprint();
         if (root.usesNoFpPassword()) root.startPassword(true);
         else passwordStartTimer.restart();
     }
 
     function submitPassword(text) {
+        if (text.length === 0) root.startFace();
         if (text.length === 0 || lockUI.authenticating || lockUI.lockedOut || root.isUnlocking) return;
         lockUI.authenticating = true;
         lockUI.statusText = I18n.t("lock.status.authenticating");
@@ -281,6 +362,7 @@ Scope {
         passwordRetryTimer.stop();
         pamActionTimer.stop();
         root.clearPendingPassword();
+        root.stopFace();
         root.fpAborting = true;
         root.fpHolding = false;
         if (fpPam.active) fpPam.abort();
@@ -294,6 +376,8 @@ Scope {
         root.stopAuth();
         root.fpUnsupported = root.fpBlocked;
         root.fpResumeRetries = 5;
+        root.faceCameraRetries = 5;
+        root.faceScanOnAuth = true;
         root.fingerprintAvailable = root.fpBlocked;
         if (lockUI.fpState !== "success" && !root.fpBlocked) lockUI.fpState = "ready";
         pamActionTimer.schedule(350, false);
@@ -319,6 +403,7 @@ Scope {
 
     function startPasswordLockout() {
         root.clearPendingPassword();
+        root.stopFace();
         lockUI.lockedOut = true;
         lockUI.statusText = I18n.t("lock.status.too_many_attempts", "Too many attempts");
         passwordLockoutTimer.restart();
@@ -414,6 +499,11 @@ Scope {
         lockUI.statusText = I18n.t("lock.status.locked");
         lockUI.fpState = "ready";
         lockUI.fpFailures = 0;
+        lockUI.faceState = "idle";
+        lockUI.faceFailures = 0;
+        root.faceScanOnAuth = false;
+        root.faceCameraRetries = 0;
+        if (root.faceEnabled && !root.facePamReady) facePamBuilder.running = true;
         lockUI.pwFailures = 0;
         lockUI.lockedOut = false;
         lockUI.inputActive = false;
@@ -498,10 +588,13 @@ Scope {
         property string statusText: I18n.t("lock.status.locked")
         property string fpState: "ready"
         property int fpFailures: 0
+        property string faceState: "idle"
+        property int faceFailures: 0
         property int pwFailures: 0
         property bool lockedOut: false
         property bool inputActive: false
         property string passwordText: ""
+        onInputActiveChanged: if (inputActive) root.startFace()
         function submitPassword(text) {
             root.submitPassword(text);
         }
@@ -511,6 +604,15 @@ Scope {
             case "success": return I18n.t("lock.fingerprint.recognized");
             case "blocked": return I18n.t("lock.fingerprint.blocked", "Fingerprint disabled");
             default: return I18n.t("lock.fingerprint.ready");
+            }
+        }
+        readonly property string faceLabel: {
+            switch (faceState) {
+            case "scanning": return I18n.t("lock.face.scanning", "Scanning face");
+            case "failed": return I18n.t("lock.face.not_recognized", "Not recognized");
+            case "success": return I18n.t("lock.face.recognized", "Face recognized");
+            case "blocked": return I18n.t("lock.face.blocked", "Enter password");
+            default: return "";
             }
         }
     }
@@ -535,6 +637,19 @@ Scope {
         onPamMessage: root.handleFingerprintMessage()
         onCompleted: (result) => root.handleFingerprintCompleted(result)
         onError: root.markFingerprintUnsupported()
+    }
+
+    PamContext {
+        id: facePam
+        configDirectory: root.facePamDir
+        config: "serpantinum-face"
+
+        // The face service never needs typed input, so a prompt means it is misconfigured.
+        onResponseRequiredChanged: {
+            if (!responseRequired) return;
+            root.stopFace();
+        }
+        onCompleted: (result) => root.handleFaceCompleted(result)
     }
 
     PamContext {

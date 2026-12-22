@@ -466,6 +466,10 @@
           "title": "Enable fingerprint login",
           "desc": "Allow unlocking the lock screen with a fingerprint"
         },
+        "face": {
+          "title": "Enable face unlock",
+          "desc": "Unlock the lock screen with the camera; needs a face enrolled in Howdy"
+        },
         "prompt_backdrop": {
           "title": "Prompt background",
           "desc": "Show the desktop or wallpaper behind the password prompt",
@@ -1762,6 +1766,12 @@
       "not_recognized": "Fingerprint not recognized",
       "recognized": "Fingerprint recognized",
       "blocked": "Fingerprint disabled"
+    },
+    "face": {
+      "scanning": "Scanning face",
+      "not_recognized": "Not recognized",
+      "recognized": "Face recognized",
+      "blocked": "Enter password"
     },
     "power": {
       "suspend": "Suspend",

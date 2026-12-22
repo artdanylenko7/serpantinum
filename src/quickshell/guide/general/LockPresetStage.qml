@@ -50,6 +50,8 @@ Item {
             readonly property int fpFailures: 0
             readonly property string fpState: "ready"
             readonly property string fpLabel: I18n.t("lock.fingerprint.ready")
+            readonly property string faceState: "idle"
+            readonly property string faceLabel: ""
 
             function submitPassword(text) {}
         }
